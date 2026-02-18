@@ -20,7 +20,7 @@ body {
   border: 1px solid #e7e8ee;
   border-radius: 10px;
   padding: 16px;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 .row {
@@ -38,11 +38,16 @@ body {
   flex-wrap: wrap;
 }
 
-input, button, select, textarea {
+input,
+button,
+select,
+textarea {
   font: inherit;
 }
 
-input, select, textarea {
+input,
+select,
+textarea {
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid #cfd3df;
@@ -84,7 +89,8 @@ table {
   border-collapse: collapse;
 }
 
-th, td {
+th,
+td {
   padding: 10px;
   border-bottom: 1px solid #eee;
   text-align: left;
@@ -117,4 +123,20 @@ th, td {
 
 .muted {
   opacity: 0.65;
+}
+
+.table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+}
+
+
+@media (max-width: 900px) {
+  .row {
+    flex-direction: column;
+  }
+
+  .card {
+    width: 100%;
+  }
 }

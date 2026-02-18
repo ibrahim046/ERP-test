@@ -10,10 +10,21 @@ function todayISO() {
 }
 
 export default function App() {
-  const [token, setTokenState] = React.useState(null);
+
+  const [token, setTokenState] = React.useState(() => {
+    return localStorage.getItem("erp_token");
+  });
 
   const [banner, setBanner] = React.useState(null); // { type: 'ok'|'err', text }
   const [loading, setLoading] = React.useState(false);
+
+  //token injection
+  React.useEffect(() => {
+    if (token) {
+      setToken(token);
+    }
+  }, [token]);
+
 
   // Auth
   async function handleLogin(username, password) {
@@ -21,8 +32,10 @@ export default function App() {
     setLoading(true);
     try {
       const r = await api.login(username, password);
+      localStorage.setItem("erp_token", r.token); // saving the token in the local storage
       setToken(r.token);
       setTokenState(r.token);
+
     } catch (e) {
       setBanner({ type: "err", text: e.message || "Login failed" });
     } finally {
@@ -31,6 +44,7 @@ export default function App() {
   }
 
   function handleLogout() {
+    localStorage.removeItem("erp_token"); // delete the token when logout
     clearToken();
     setTokenState(null);
   }
@@ -157,6 +171,8 @@ function Milestones({ jobId, setBanner }) {
   // Track per-row edit state (drafts)
   const [editingId, setEditingId] = React.useState(null);
   const [draft, setDraft] = React.useState(null);
+  const [original, setOriginal] = React.useState(null);
+
 
   async function load() {
     setLoading(true);
@@ -180,12 +196,14 @@ function Milestones({ jobId, setBanner }) {
 
   function startEdit(m) {
     setEditingId(m.id);
-    setDraft({ ...m }); // local copy
+    setOriginal(m);
+    setDraft({ ...m });
   }
 
   function cancelEdit() {
     setEditingId(null);
     setDraft(null);
+    setOriginal(null);
   }
 
   function updateDraft(patch) {
@@ -193,27 +211,50 @@ function Milestones({ jobId, setBanner }) {
   }
 
   async function saveEdit() {
-    if (!draft) return;
+    if (!draft || !original) return;
     setBanner(null);
 
-    // Enforce UI rules (candidate will refine)
-    // If isComplete true and completionDate empty -> today
-    if (draft.isComplete && !draft.completionDate) {
-      draft.completionDate = todayISO();
+    // ---- Business rules validation ----
+
+    // Responsible is mandatory
+    if (!draft.responsibleCode || !draft.responsibleCode.trim()) {
+      setBanner({ type: "err", text: "Responsible code is required." });
+      return;
     }
-    // If isComplete false -> completionDate null
-    if (!draft.isComplete) {
+
+    // Completion rules
+    if (draft.isComplete) {
+      if (!draft.completionDate) {
+        setBanner({
+          type: "err",
+          text: "Completion date is required when milestone is complete."
+        });
+        return;
+      }
+    } else {
+      // If not complete, force null date
       draft.completionDate = null;
     }
 
+    // ---- Build PATCH payload (only changed fields) ----
+    const patch = {};
+    const fields = ["responsibleCode", "isComplete", "completionDate", "note"];
+
+    fields.forEach(key => {
+      if (draft[key] !== original[key]) {
+        patch[key] = draft[key];
+      }
+    });
+
+    // If nothing changed → do nothing
+    if (Object.keys(patch).length === 0) {
+      setBanner({ type: "ok", text: "No changes to save." });
+      cancelEdit();
+      return;
+    }
+
     try {
-      // TODO (candidate): ideally send only changed fields, not full object
-      await api.updateMilestone(draft.id, {
-        responsibleCode: draft.responsibleCode,
-        isComplete: draft.isComplete,
-        completionDate: draft.completionDate,
-        note: draft.note
-      });
+      await api.updateMilestone(draft.id, patch);
 
       setBanner({ type: "ok", text: "Updated successfully." });
       cancelEdit();
@@ -227,6 +268,8 @@ function Milestones({ jobId, setBanner }) {
     }
   }
 
+
+
   return (
     <div className="card">
       <div className="space-between">
@@ -237,91 +280,94 @@ function Milestones({ jobId, setBanner }) {
       {loading ? (
         <div className="small muted">Loading milestones...</div>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th style={{ width: 220 }}>Name</th>
-              <th style={{ width: 140 }}>Responsible</th>
-              <th style={{ width: 110 }}>Complete</th>
-              <th style={{ width: 170 }}>Completion Date</th>
-              <th>Note</th>
-              <th style={{ width: 210 }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map(m => {
-              const isEditing = editingId === m.id;
-              const row = isEditing ? draft : m;
+        <div className="table-wrapper">
 
-              return (
-                <tr key={m.id}>
-                  <td>
-                    <div><strong>{m.name}</strong></div>
-                    <div className="small">ID: {m.id}</div>
-                  </td>
-
-                  <td>
-                    <input
-                      value={row?.responsibleCode || ""}
-                      disabled={!isEditing}
-                      onChange={e => updateDraft({ responsibleCode: e.target.value })}
-                    />
-                  </td>
-
-                  <td>
-                    <input
-                      type="checkbox"
-                      checked={!!row?.isComplete}
-                      disabled={!isEditing}
-                      onChange={e => {
-                        const checked = e.target.checked;
-                        // Candidate should ensure these rules are applied correctly
-                        updateDraft({
-                          isComplete: checked,
-                          completionDate: checked ? (row.completionDate || todayISO()) : null
-                        });
-                      }}
-                    />
-                  </td>
-
-                  <td>
-                    <input
-                      type="date"
-                      value={row?.completionDate || ""}
-                      disabled={!isEditing || !row?.isComplete}
-                      className={!row?.isComplete ? "muted" : ""}
-                      onChange={e => updateDraft({ completionDate: e.target.value || null })}
-                    />
-                  </td>
-
-                  <td>
-                    <textarea
-                      value={row?.note || ""}
-                      disabled={!isEditing}
-                      onChange={e => updateDraft({ note: e.target.value })}
-                    />
-                  </td>
-
-                  <td>
-                    {!isEditing ? (
-                      <button onClick={() => startEdit(m)}>Edit</button>
-                    ) : (
-                      <div className="row">
-                        <button className="primary" onClick={saveEdit}>Save</button>
-                        <button onClick={cancelEdit}>Cancel</button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-            {items.length === 0 && (
+          <table>
+            <thead>
               <tr>
-                <td colSpan="6" className="small muted">No milestones for this job.</td>
+                <th style={{ width: 220 }}>Name</th>
+                <th style={{ width: 140 }}>Responsible</th>
+                <th style={{ width: 110 }}>Complete</th>
+                <th style={{ width: 170 }}>Completion Date</th>
+                <th>Note</th>
+                <th style={{ width: 210 }}>Actions</th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.map(m => {
+                const isEditing = editingId === m.id;
+                const row = isEditing ? draft : m;
+
+                return (
+                  <tr key={m.id}>
+                    <td>
+                      <div><strong>{m.name}</strong></div>
+                      <div className="small">ID: {m.id}</div>
+                    </td>
+
+                    <td>
+                      <input
+                        value={row?.responsibleCode || ""}
+                        disabled={!isEditing}
+                        onChange={e => updateDraft({ responsibleCode: e.target.value })}
+                      />
+                    </td>
+
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={!!row?.isComplete}
+                        disabled={!isEditing}
+                        onChange={e => {
+                          const checked = e.target.checked;
+                          // Candidate should ensure these rules are applied correctly
+                          updateDraft({
+                            isComplete: checked,
+                            completionDate: checked ? (row.completionDate || todayISO()) : null
+                          });
+                        }}
+                      />
+                    </td>
+
+                    <td>
+                      <input
+                        type="date"
+                        value={row?.completionDate || ""}
+                        disabled={!isEditing || !row?.isComplete}
+                        className={!row?.isComplete ? "muted" : ""}
+                        onChange={e => updateDraft({ completionDate: e.target.value || null })}
+                      />
+                    </td>
+
+                    <td>
+                      <textarea
+                        value={row?.note || ""}
+                        disabled={!isEditing}
+                        onChange={e => updateDraft({ note: e.target.value })}
+                      />
+                    </td>
+
+                    <td>
+                      {!isEditing ? (
+                        <button onClick={() => startEdit(m)}>Edit</button>
+                      ) : (
+                        <div className="row">
+                          <button className="primary" onClick={saveEdit}>Save</button>
+                          <button onClick={cancelEdit}>Cancel</button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan="6" className="small muted">No milestones for this job.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <div className="small" style={{ marginTop: 10 }}>
